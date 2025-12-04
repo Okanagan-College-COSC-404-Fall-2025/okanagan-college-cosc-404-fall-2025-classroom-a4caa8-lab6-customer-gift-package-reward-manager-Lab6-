@@ -1,0 +1,79 @@
+CREATE OR REPLACE PACKAGE customer_manager AS
+
+    FUNCTION get_total_purchase(p_customer_id NUMBER) RETURN NUMBER;
+
+    PROCEDURE assign_gifts_to_all;
+
+END customer_manager;
+/
+CREATE OR REPLACE PACKAGE BODY customer_manager AS
+
+    FUNCTION choose_gift_package(p_total_purchase NUMBER)
+        RETURN NUMBER
+    IS
+        v_gift_id gifts_catalogue.gift_id%TYPE;
+    BEGIN
+
+        SELECT gift_id
+        INTO v_gift_id
+        FROM gifts_catalogue
+        WHERE min_purchase <= p_total_purchase
+        ORDER BY min_purchase DESC
+        FETCH FIRST 1 ROWS ONLY;
+
+        RETURN v_gift_id;
+
+    EXCEPTION
+        WHEN NO_DATA_FOUND THEN
+            RETURN NULL;
+    END choose_gift_package;
+
+    FUNCTION get_total_purchase(p_customer_id NUMBER)
+        RETURN NUMBER
+    IS
+        v_total NUMBER := 0;
+    BEGIN
+        SELECT NVL(SUM(oi.unit_price * oi.quantity), 0)
+        INTO v_total
+        FROM co.order_items oi
+        JOIN co.orders o
+          ON oi.order_id = o.order_id
+        WHERE o.customer_id = p_customer_id;
+
+        RETURN v_total;
+    END get_total_purchase;
+
+    PROCEDURE assign_gifts_to_all
+    IS
+        CURSOR c_customers IS
+            SELECT customer_id, email_address
+            FROM co.customers;
+
+        v_total NUMBER;
+        v_gift  NUMBER;
+    BEGIN
+        FOR cust IN c_customers LOOP
+            v_total := get_total_purchase(cust.customer_id);
+            v_gift := choose_gift_package(v_total);
+
+            IF v_gift IS NOT NULL THEN
+                INSERT INTO customer_rewards (
+                    reward_id,
+                    customer_email,
+                    gift_id,
+                    reward_date
+                ) VALUES (
+                    customer_rewards_seq.NEXTVAL,
+                    cust.email_address,
+                    v_gift,
+                    SYSDATE
+                );
+            END IF;
+
+        END LOOP;
+
+        COMMIT;
+    END assign_gifts_to_all;
+
+END customer_manager;
+/
